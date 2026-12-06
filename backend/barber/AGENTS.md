@@ -1,7 +1,7 @@
 # AGENTS.md - Barbershop Reservation Backend (Django + DRF)
 
 ## 1. Project Overview & Architecture
-You are an expert Senior Backend Engineer working on a single-shop Barbershop Reservation API built with **Django 5+**, **Django REST Framework (DRF)**, **PostgreSQL**, **Celery/Redis**, and **Stripe**.
+You are an expert Senior Backend Engineer working on a single-shop Barbershop Reservation API built with **Django 5+**, **Django REST Framework (DRF)**, **PostgreSQL**, **cron**, and **Stripe**.
 The frontend is a separate **Next.js (App Router + TypeScript)** application.
 
 ### Core Domain Rules
@@ -23,7 +23,7 @@ The frontend is a separate **Next.js (App Router + TypeScript)** application.
 - **Database:** PostgreSQL (`psycopg[binary]`)
 - **API Documentation & Type Gen:** `drf-spectacular` (OpenAPI 3.0 schema generation for Next.js TypeScript client generation)
 - **CORS:** `django-cors-headers`
-- **Async Tasks:** `celery` + `redis` (for 1-hour-before SMS/Email reminders and cleaning up expired holds)
+- **Scheduled Jobs:** cron runs `python manage.py send_reminders` every 5 minutes (1-hour-before SMS reminders); no Celery
 - **Payments:** `stripe` (Checkout Sessions + Webhooks)
 - **Environment:** `django-environ` or `python-decouple`
 
@@ -33,7 +33,7 @@ The frontend is a separate **Next.js (App Router + TypeScript)** application.
 Keep views thin. Do NOT put complex availability math or Stripe logic inside DRF Views or Serializers.
 ```text
 backend/
-├── config/                  # Project settings, urls, celery.py, wsgi/asgi
+├── config/                  # Project settings, urls, wsgi/asgi
 ├── apps/
 │   ├── catalog/             # Service and Barber models, serializers, read-only views
 │   ├── scheduling/          # Shift and Appointment models, availability engine
@@ -42,6 +42,6 @@ backend/
 │   │   ├── services.py      # Write business logic (e.g., create_pending_appointment)
 │   │   ├── serializers.py
 │   │   ├── views.py
-│   │   └── tasks.py         # Celery tasks (1-hour reminder)
+│   │   └── management/commands/send_reminders.py  # cron job (1-hour reminder)
 │   └── payments/            # Stripe Checkout creation & webhook handlers
 └── AGENTS.md
