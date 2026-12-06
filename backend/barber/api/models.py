@@ -67,6 +67,7 @@ class Appointment(models.Model):
     expires_at = models.DateTimeField(null=True, blank=True)
     payment_authority = models.CharField(max_length=255, blank=True, db_index=True)
     payment_ref_id = models.CharField(max_length=64, blank=True)
+    reminder_sent = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["-start_datetime"]

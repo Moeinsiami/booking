@@ -1,4 +1,5 @@
 from datetime import datetime, time, timedelta
+from io import StringIO
 from decimal import Decimal
 from unittest.mock import patch
 import uuid
@@ -6,6 +7,7 @@ import uuid
 from django.contrib import admin
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -209,16 +211,41 @@ class ApiFlowTests(TestCase):
         self.assertEqual(Appointment.objects.get(start_datetime=self._dt(9, 30)).status, "CANCELLED")
         self.assertEqual(self._checkout(at="09:30", authority="A0002").status_code, 201)
 
-    def test_verify_confirms_schedules_reminder_and_is_idempotent(self):
+    def test_verify_confirms_and_is_idempotent(self):
         self._checkout()
-        with patch.object(zarinpal, "verify_payment", return_value="777") as verify, patch("api.services.send_reminder") as task:
+        with patch.object(zarinpal, "verify_payment", return_value="777") as verify:
             r = self._verify()
             self.assertEqual((r.status_code, r.json()["status"]), (200, "CONFIRMED"))
             verify.assert_called_once_with(authority="A0001", amount_rials=250000)
-            self.assertEqual(task.apply_async.call_count, 1)
             self.assertEqual(self._verify().status_code, 200)
             self.assertEqual(verify.call_count, 1)
         self.assertEqual(Appointment.objects.get().payment_ref_id, "777")
+
+    def test_send_reminders_only_due_confirmed_once_and_retries_on_failure(self):
+        now = timezone.now()
+
+        def make(minutes, status=Appointment.Status.CONFIRMED):
+            start = now + timedelta(minutes=minutes)
+            return Appointment.objects.create(
+                barber=self.barber, customer_name="Reza", customer_phone="09121234567", status=status,
+                start_datetime=start, end_datetime=start + timedelta(minutes=30), total_price=1, deposit_amount=1,
+            )
+
+        due = make(30)
+        make(90)  # too early
+        make(-10)  # already started
+        make(30, Appointment.Status.CANCELLED)
+        with patch("api.services.send_sms", side_effect=RuntimeError("down")):
+            call_command("send_reminders", stdout=StringIO())
+        due.refresh_from_db()
+        self.assertFalse(due.reminder_sent)  # failed send is retried next run
+        with patch("api.services.send_sms") as sms:
+            call_command("send_reminders", stdout=StringIO())
+            call_command("send_reminders", stdout=StringIO())
+        sms.assert_called_once()
+        self.assertEqual(sms.call_args[0][0], "09121234567")
+        due.refresh_from_db()
+        self.assertTrue(due.reminder_sent)
 
     def test_verify_cancelled_at_gateway_releases_slot(self):
         self._checkout()
