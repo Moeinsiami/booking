@@ -178,9 +178,6 @@ ZARINPAL_MERCHANT_ID = os.environ.get("ZARINPAL_MERCHANT_ID", "")
 ZARINPAL_SANDBOX = os.environ.get("ZARINPAL_SANDBOX", str(DEBUG)).lower() in ("true", "1")
 ZARINPAL_CALLBACK_URL = os.environ.get("ZARINPAL_CALLBACK_URL", "http://localhost:3000/payment/verify")
 
-# Celery (1-hour SMS reminders). Run: celery -A barber worker -l info
-CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://localhost:6379/0")
-
 # OTP codes live in the cache; locmem is per-process, so set REDIS_URL when running more than one worker.
 if os.environ.get("REDIS_URL"):
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": os.environ["REDIS_URL"]}}

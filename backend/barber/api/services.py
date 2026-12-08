@@ -20,7 +20,6 @@ from . import zarinpal
 from .models import Appointment, Barber
 from .selectors import SHOP_TZ, get_active_appointments, get_active_services, get_available_slots, get_barbers_for_services
 from .sms import send_sms
-from .tasks import send_reminder
 
 logger = logging.getLogger(__name__)
 
@@ -235,18 +234,32 @@ def verify_payment(authority: str, gateway_status: str) -> Appointment:
         appt.expires_at = None
         appt.save(update_fields=["status", "payment_ref_id", "expires_at"])
 
-    _schedule_reminder(appt)
     return appt
 
 
-def _schedule_reminder(appt: Appointment) -> None:
-    eta = appt.start_datetime - REMINDER_LEAD
-    if eta <= timezone.now():
-        return
-    try:
-        send_reminder.apply_async(args=[str(appt.id)], eta=eta)
-    except Exception:  # a broker outage must not fail an already-verified payment
-        logger.exception("Could not schedule reminder for %s", appt.id)
+def send_due_reminders() -> int:
+    """SMS every confirmed appointment starting within REMINDER_LEAD. Run by cron: manage.py send_reminders."""
+    now = timezone.now()
+    due = Appointment.objects.select_related("barber").filter(
+        status=Appointment.Status.CONFIRMED,
+        reminder_sent=False,
+        start_datetime__gt=now,
+        start_datetime__lte=now + REMINDER_LEAD,
+    )
+    sent = 0
+    for appt in due:
+        # Claim the row first so overlapping cron runs never double-send.
+        if not Appointment.objects.filter(pk=appt.pk, reminder_sent=False).update(reminder_sent=True):
+            continue
+        start = appt.start_datetime.astimezone(SHOP_TZ)
+        try:
+            send_sms(appt.customer_phone, f"یادآوری: نوبت شما با {appt.barber.name} ساعت {start:%H:%M} است.")
+        except Exception:
+            Appointment.objects.filter(pk=appt.pk).update(reminder_sent=False)  # retry on the next run
+            logger.exception("Reminder SMS failed for %s", appt.pk)
+            continue
+        sent += 1
+    return sent
 
 
 # ---------- guest dashboard ----------
