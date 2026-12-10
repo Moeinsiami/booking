@@ -75,9 +75,7 @@ class SlotsView(PublicAPIView):
         })
 
 
-class CheckoutView(APIView):
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [ScopedRateThrottle]
+class CheckoutView(ThrottledPublicAPIView):
     throttle_scope = "checkout"
 
     @extend_schema(request=CheckoutSerializer, responses={201: CheckoutResponseSerializer})
@@ -91,7 +89,7 @@ class CheckoutView(APIView):
             date=d["date"],
             start_time=d["time"],
             name=d["customer_name"],
-            phone=request.user.username,
+            phone=d["customer_phone"],
             email=d["customer_email"],
         )
         return Response(

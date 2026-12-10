@@ -1,21 +1,18 @@
 from datetime import datetime, time, timedelta
-from io import BytesIO, StringIO
+from io import StringIO
 from decimal import Decimal
-import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 import uuid
 
 from django.contrib import admin
-from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import sms, zarinpal
+from . import zarinpal
 from .models import Appointment, Barber, Service, Shift
 from .selectors import get_available_slots
 from .services import normalize_phone
@@ -158,20 +155,13 @@ class ApiFlowTests(TestCase):
             total_price=Decimal("500000"), deposit_amount=Decimal("250000"), status=status, **extra,
         )
 
-    def _auth_headers(self, phone="09121234567"):
-        user, _ = get_user_model().objects.get_or_create(username=phone)
-        token = str(RefreshToken.for_user(user).access_token)
-        return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-
-    def _checkout(self, at="09:00", authority="A0001", phone="09121234567"):
+    def _checkout(self, at="09:00", authority="A0001"):
         payload = {
             "service_ids": [self.haircut.id], "date": str(self.day), "time": at,
-            "customer_name": "Reza",
+            "customer_name": "Reza", "customer_phone": "+98 912 123 4567",
         }
         with patch.object(zarinpal, "request_payment", return_value=authority):
-            return self.client.post(
-                "/api/v1/appointments/checkout/", payload, content_type="application/json", **self._auth_headers(phone)
-            )
+            return self.client.post("/api/v1/appointments/checkout/", payload, content_type="application/json")
 
     def _verify(self, authority="A0001", status="OK"):
         return self.client.post(
@@ -202,14 +192,6 @@ class ApiFlowTests(TestCase):
         self._appt()
         self.assertEqual(status_of()[str(self.day)], "full")
 
-    def test_checkout_requires_authentication(self):
-        payload = {
-            "service_ids": [self.haircut.id], "date": str(self.day), "time": "09:00",
-            "customer_name": "Reza",
-        }
-        r = self.client.post("/api/v1/appointments/checkout/", payload, content_type="application/json")
-        self.assertEqual(r.status_code, 401)
-
     def test_checkout_holds_slot_then_conflicts_and_gateway_failure_releases(self):
         r = self._checkout()
         self.assertEqual(r.status_code, 201)
@@ -222,11 +204,9 @@ class ApiFlowTests(TestCase):
         with patch.object(zarinpal, "request_payment", side_effect=zarinpal.ZarinpalError("down")):
             payload = {
                 "service_ids": [self.haircut.id], "date": str(self.day), "time": "09:30",
-                "customer_name": "Reza",
+                "customer_name": "Reza", "customer_phone": "09121234567",
             }
-            r = self.client.post(
-                "/api/v1/appointments/checkout/", payload, content_type="application/json", **self._auth_headers()
-            )
+            r = self.client.post("/api/v1/appointments/checkout/", payload, content_type="application/json")
         self.assertEqual(r.status_code, 502)
         self.assertEqual(Appointment.objects.get(start_datetime=self._dt(9, 30)).status, "CANCELLED")
         self.assertEqual(self._checkout(at="09:30", authority="A0002").status_code, 201)
@@ -282,9 +262,9 @@ class ApiFlowTests(TestCase):
             verify.assert_not_called()
 
     def test_otp_login_and_guest_dashboard(self):
-        with patch("api.services.send_otp") as mock_send_otp:
+        with patch("api.services.send_sms") as sms:
             self.assertEqual(self.client.post("/api/v1/auth/otp/request/", {"phone": "0912 123 4567"}).status_code, 204)
-            code = mock_send_otp.call_args[0][1]
+            code = sms.call_args[0][1].split()[-1]
             self.assertEqual(self.client.post("/api/v1/auth/otp/request/", {"phone": "09121234567"}).status_code, 429)
         self.assertEqual(len(code), 5)
         wrong = "00000" if code != "00000" else "11111"
@@ -304,29 +284,6 @@ class ApiFlowTests(TestCase):
         self.assertEqual(self.client.post(f"/api/v1/me/appointments/{theirs.id}/cancel/", **auth).status_code, 404)
         self.assertEqual(self.client.post(f"/api/v1/me/appointments/{mine.id}/cancel/", **auth).json()["status"], "CANCELLED")
         self.assertEqual(self.client.post(f"/api/v1/me/appointments/{mine.id}/cancel/", **auth).status_code, 409)
-
-    @override_settings(SMSIR_API_KEY="test-key", SMSIR_OTP_TEMPLATE_ID=123456, SMSIR_OTP_PARAM_NAME="CODE")
-    def test_smsir_send_otp_and_failure_releases_cooldown(self):
-        ok_resp = MagicMock()
-        ok_resp.__enter__.return_value = BytesIO(b'{"status": 1, "message": "ok"}')
-        with patch("api.sms.urllib.request.urlopen", return_value=ok_resp) as urlopen:
-            sms.send_otp("09121234567", "54321")
-        req = urlopen.call_args[0][0]
-        self.assertEqual(req.full_url, sms.SMSIR_VERIFY_URL)
-        self.assertEqual(req.get_header("X-api-key"), "test-key")
-        self.assertEqual(
-            json.loads(req.data),
-            {"mobile": "09121234567", "templateId": 123456, "parameters": [{"name": "CODE", "value": "54321"}]},
-        )
-
-        fail_resp = MagicMock()
-        fail_resp.__enter__.return_value = BytesIO(b'{"status": 0, "message": "bad key"}')
-        with patch("api.sms.urllib.request.urlopen", return_value=fail_resp):
-            r = self.client.post("/api/v1/auth/otp/request/", {"phone": "09121234567"})
-        self.assertEqual(r.status_code, 502)
-        # Cooldown was cleared on failure, so an immediate retry is not throttled.
-        with patch("api.services.send_otp"):
-            self.assertEqual(self.client.post("/api/v1/auth/otp/request/", {"phone": "09121234567"}).status_code, 204)
 
     def test_register_and_login_flow(self):
         # Register new user

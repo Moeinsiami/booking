@@ -57,9 +57,6 @@ export async function apiFetch<T>(
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && token && typeof window !== "undefined") {
-      localStorage.removeItem("access_token");
-    }
     const msg =
       data.detail ||
       Object.values(data).flat().join(" ") ||

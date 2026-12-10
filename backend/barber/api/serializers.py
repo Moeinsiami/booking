@@ -52,7 +52,11 @@ class CheckoutSerializer(_ServiceSelectionSerializer):
     date = serializers.DateField()
     time = serializers.TimeField(input_formats=["%H:%M"], help_text="HH:MM, one of the values from /availability/slots/")
     customer_name = serializers.CharField(max_length=150)
+    customer_phone = serializers.CharField(max_length=30)
     customer_email = serializers.EmailField(required=False, allow_blank=True, default="")
+
+    def validate_customer_phone(self, value: str) -> str:
+        return normalize_phone(value)
 
 
 class CheckoutResponseSerializer(serializers.Serializer):

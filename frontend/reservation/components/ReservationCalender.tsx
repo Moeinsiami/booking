@@ -14,7 +14,6 @@ import {
   Scissors,
   Loader2,
   CreditCard,
-  KeyRound,
 } from "lucide-react"
 import {
   apiFetch,
@@ -48,12 +47,6 @@ export default function ReservationCalender() {
     null
   )
 
-  const [accessToken, setAccessToken] = React.useState<string | null>(() =>
-    typeof window !== "undefined" ? localStorage.getItem("access_token") : null
-  )
-  const [otpSent, setOtpSent] = React.useState(false)
-  const [otpCode, setOtpCode] = React.useState("")
-  const [authLoading, setAuthLoading] = React.useState(false)
   const [customerName, setCustomerName] = React.useState(() =>
     typeof window !== "undefined" ? localStorage.getItem("user_name") ?? "" : ""
   )
@@ -151,35 +144,6 @@ export default function ReservationCalender() {
 
   const selectedDateIso = selectedDate ? toGregorianDate(selectedDate) : ""
 
-  const handleOtpSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    setAuthLoading(true)
-    setError(null)
-    try {
-      if (!otpSent) {
-        await apiFetch<void>("/auth/otp/request/", {
-          method: "POST",
-          body: JSON.stringify({ phone: customerPhone }),
-        })
-        setOtpSent(true)
-      } else {
-        const res = await apiFetch<{ access: string }>("/auth/otp/verify/", {
-          method: "POST",
-          body: JSON.stringify({ phone: customerPhone, code: otpCode }),
-        })
-        localStorage.setItem("access_token", res.access)
-        localStorage.setItem("user_phone", customerPhone)
-        setAccessToken(res.access)
-        setOtpSent(false)
-        setOtpCode("")
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "خطا در تایید شماره موبایل")
-    } finally {
-      setAuthLoading(false)
-    }
-  }
-
   const handleCheckout = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!selectedDate || !selectedSlotUtc || !selectedIds.length) return
@@ -193,15 +157,12 @@ export default function ReservationCalender() {
           date: selectedDateIso,
           time: selectedSlotUtc,
           customer_name: customerName,
+          customer_phone: customerPhone,
           customer_email: customerEmail,
         }),
       })
-      if (customerName) localStorage.setItem("user_name", customerName)
       window.location.assign(res.payment_url)
     } catch (err) {
-      if (!localStorage.getItem("access_token")) {
-        setAccessToken(null)
-      }
       setError(err instanceof Error ? err.message : "خطا در ثبت نوبت")
       setSubmitting(false)
     }
@@ -463,19 +424,15 @@ export default function ReservationCalender() {
           </>
         )}
 
-        {/* STEP 3: AUTH + CUSTOMER INFO & ZARINPAL DEPOSIT CHECKOUT */}
+        {/* STEP 3: CUSTOMER INFO & ZARINPAL DEPOSIT CHECKOUT */}
         {step === "checkout" && (
-          <div className="w-full space-y-5">
+          <form onSubmit={handleCheckout} className="w-full space-y-5">
             <div className="text-center space-y-1.5">
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-                {accessToken
-                  ? "تکمیل اطلاعات و پرداخت بیعانه"
-                  : "تایید شماره موبایل قبل از پرداخت"}
+                تکمیل اطلاعات و پرداخت بیعانه
               </h1>
               <p className="text-xs sm:text-sm text-muted-foreground">
-                {accessToken
-                  ? "نوبت شما به مدت ۱۰ دقیقه رزرو موقت می‌شود تا پرداخت انجام شود"
-                  : "برای اتصال نوبت به حساب شما و ورود خودکار پس از پرداخت، شماره موبایل خود را تایید کنید"}
+                نوبت شما به مدت ۱۰ دقیقه رزرو موقت می‌شود تا پرداخت انجام شود
               </p>
             </div>
 
@@ -510,127 +467,57 @@ export default function ReservationCalender() {
               </CardContent>
             </Card>
 
-            {!accessToken ? (
-              <form onSubmit={handleOtpSubmit} className="w-full space-y-4">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium">شماره موبایل</label>
-                  <input
-                    required
-                    dir="ltr"
-                    disabled={otpSent}
-                    value={customerPhone}
-                    onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="09121234567"
-                    className="w-full h-11 rounded-xl border border-input bg-background px-3 text-sm text-end outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
-                  />
-                </div>
-                {otpSent && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-medium">کد تایید ۵ رقمی</label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOtpSent(false)
-                          setOtpCode("")
-                          setError(null)
-                        }}
-                        className="text-xs text-primary hover:underline"
-                      >
-                        تغییر شماره
-                      </button>
-                    </div>
-                    <input
-                      required
-                      dir="ltr"
-                      inputMode="numeric"
-                      maxLength={5}
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value)}
-                      placeholder="12345"
-                      className="w-full h-11 rounded-xl border border-input bg-background px-3 text-sm text-center tracking-widest outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                )}
-                <Button
-                  type="submit"
-                  size="lg"
-                  disabled={authLoading}
-                  className="w-full h-12 text-sm sm:text-base font-semibold rounded-xl shadow-sm gap-2"
-                >
-                  {authLoading ? (
-                    <Loader2 className="size-5 animate-spin" />
-                  ) : (
-                    <KeyRound className="size-5" />
-                  )}
-                  <span>{otpSent ? "تایید کد و ادامه پرداخت" : "ارسال کد تایید"}</span>
-                </Button>
-              </form>
-            ) : (
-              <form onSubmit={handleCheckout} className="w-full space-y-5">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between rounded-xl border border-border/80 bg-muted/40 px-3 py-2.5 text-xs sm:text-sm">
-                    <span className="text-muted-foreground">
-                      شماره تاییدشده:{" "}
-                      <strong dir="ltr" className="text-foreground">
-                        {customerPhone || "حساب فعال"}
-                      </strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        localStorage.removeItem("access_token")
-                        setAccessToken(null)
-                        setOtpSent(false)
-                        setOtpCode("")
-                        setError(null)
-                      }}
-                      className="text-xs text-primary hover:underline"
-                    >
-                      تغییر حساب
-                    </button>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium">نام و نام خانوادگی</label>
-                    <input
-                      required
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="مثلاً علی رضایی"
-                      className="w-full h-11 rounded-xl border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium">
-                      ایمیل (اختیاری)
-                    </label>
-                    <input
-                      type="email"
-                      dir="ltr"
-                      value={customerEmail}
-                      onChange={(e) => setCustomerEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="w-full h-11 rounded-xl border border-input bg-background px-3 text-sm text-end outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                </div>
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">نام و نام خانوادگی</label>
+                <input
+                  required
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="مثلاً علی رضایی"
+                  className="w-full h-11 rounded-xl border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">شماره موبایل</label>
+                <input
+                  required
+                  dir="ltr"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="09121234567"
+                  className="w-full h-11 rounded-xl border border-input bg-background px-3 text-sm text-end outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">
+                  ایمیل (اختیاری)
+                </label>
+                <input
+                  type="email"
+                  dir="ltr"
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full h-11 rounded-xl border border-input bg-background px-3 text-sm text-end outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+            </div>
 
-                <Button
-                  type="submit"
-                  size="lg"
-                  disabled={submitting}
-                  className="w-full h-12 text-sm sm:text-base font-semibold rounded-xl shadow-sm gap-2"
-                >
-                  {submitting ? (
-                    <Loader2 className="size-5 animate-spin" />
-                  ) : (
-                    <CreditCard className="size-5" />
-                  )}
-                  <span>پرداخت بیعانه با زرین‌پال</span>
-                </Button>
-              </form>
-            )}
-          </div>
+            <Button
+              type="submit"
+              size="lg"
+              disabled={submitting}
+              className="w-full h-12 text-sm sm:text-base font-semibold rounded-xl shadow-sm gap-2"
+            >
+              {submitting ? (
+                <Loader2 className="size-5 animate-spin" />
+              ) : (
+                <CreditCard className="size-5" />
+              )}
+              <span>پرداخت بیعانه با زرین‌پال</span>
+            </Button>
+          </form>
         )}
       </div>
     </div>
