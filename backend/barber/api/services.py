@@ -19,7 +19,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from . import zarinpal
 from .models import Appointment, Barber
 from .selectors import SHOP_TZ, get_active_appointments, get_active_services, get_available_slots, get_barbers_for_services
-from .sms import send_sms
+from .sms import SMSError, send_otp, send_sms
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,14 @@ def request_otp(phone: str) -> None:
     code = f"{secrets.randbelow(100000):05d}"
     cache.set(f"otp:code:{phone}", code, OTP_TTL)
     cache.delete(f"otp:tries:{phone}")
-    send_sms(phone, f"کد ورود شما: {code}")
+    try:
+        send_otp(phone, code)
+    except SMSError as exc:
+        # Release cooldown and code so a transient SMS gateway outage doesn't lock out the user.
+        cache.delete(f"otp:cooldown:{phone}")
+        cache.delete(f"otp:code:{phone}")
+        logger.error("OTP SMS failed for %s: %s", phone, exc)
+        raise BadGateway("Failed to send verification code. Please try again.") from exc
 
 
 def verify_otp(phone: str, code: str) -> str:

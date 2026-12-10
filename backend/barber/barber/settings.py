@@ -178,6 +178,11 @@ ZARINPAL_MERCHANT_ID = os.environ.get("ZARINPAL_MERCHANT_ID", "")
 ZARINPAL_SANDBOX = os.environ.get("ZARINPAL_SANDBOX", str(DEBUG)).lower() in ("true", "1")
 ZARINPAL_CALLBACK_URL = os.environ.get("ZARINPAL_CALLBACK_URL", "http://localhost:3000/payment/verify")
 
+# SMS.ir verify/OTP API (leave SMSIR_API_KEY blank in DEBUG to log OTP codes instead of sending).
+SMSIR_API_KEY = os.environ.get("SMSIR_API_KEY", "")
+SMSIR_OTP_TEMPLATE_ID = int(os.environ.get("SMSIR_OTP_TEMPLATE_ID") or 0)
+SMSIR_OTP_PARAM_NAME = os.environ.get("SMSIR_OTP_PARAM_NAME", "CODE")
+
 # OTP codes live in the cache; locmem is per-process, so set REDIS_URL when running more than one worker.
 if os.environ.get("REDIS_URL"):
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": os.environ["REDIS_URL"]}}
